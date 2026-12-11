@@ -1,0 +1,16 @@
+# Environment variables & secrets
+.env
+
+# Virtual environments
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Generated local SQLite databases
+*.db
+
+# macOS metadata
+.DS_Store
