@@ -24,7 +24,7 @@ CACHE_TTL_SECONDS = 3600  # repeated questions are answered from cache for 1 hou
 @st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
 def cached_generate_sql(question, schema, error_context=None):
     """
-    Cache Gemini answers per (question, schema, error) so a repeated question
+    Cache model answers per (question, schema, error) so a repeated question
     costs no API call. Failed calls raise errors and are not cached.
     """
     return generate_sql_with_model(question, schema, error_context)
@@ -63,9 +63,9 @@ def execute_question(question, db_path, schema):
     """Run the full Text-to-SQL flow: generate -> validate -> execute (with 1 retry)."""
     start_time = time.perf_counter()
 
-    # Step 1: Generate SQL using Gemini (served from cache for repeated questions)
+    # Step 1: Generate SQL with Groq (Gemini as backup), served from cache for repeated questions
     try:
-        with st.spinner("Generating SQL with Gemini..."):
+        with st.spinner("Generating SQL..."):
             sql_query, model_used = cached_generate_sql(question, schema)
     except Exception as exc:
         st.error(f"Error generating SQL: {exc}")

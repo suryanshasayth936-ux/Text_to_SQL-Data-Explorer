@@ -1,23 +1,27 @@
 import os
 
+import groq
 from dotenv import load_dotenv
 from google import genai
-from google.genai import errors, types
+from google.genai import errors as genai_errors
+from google.genai import types
 
-# Load environment variables from .env (such as GEMINI_API_KEY)
+# Load environment variables from .env (GROQ_API_KEY and/or GEMINI_API_KEY)
 load_dotenv()
 
-# Free-tier Gemini models, tried in this order.
-# gemini-3.5-flash-lite and gemini-3.1-flash-lite each allow about 15 requests/minute
-# and 500 requests/day on the free tier, with separate quotas, so falling back from one
-# to the other doubles the free daily budget. gemini-3.6-flash is the last resort
-# (stronger model, but only about 20 free requests/day).
-# You can override the list in .env, e.g. GEMINI_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite
-DEFAULT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash"]
+# Main provider: Groq (free plan, very fast inference).
+# openai/gpt-oss-120b and openai/gpt-oss-20b each allow about 30 requests/minute,
+# 1,000 requests/day, 8,000 tokens/minute and 200,000 tokens/day on the free plan.
+# Override in .env, e.g. GROQ_MODELS=openai/gpt-oss-120b
+DEFAULT_GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 
-REQUEST_TIMEOUT_MS = 20_000  # strict HTTP timeout per request (20 seconds)
-MAX_OUTPUT_TOKENS = 512  # cap on output; includes the model's short "thinking" tokens
-RETRY_ATTEMPTS = 1  # fail fast: no silent exponential-backoff retries inside the SDK
+# Backup provider: Gemini (free tier). gemini-3.5-flash-lite and gemini-3.1-flash-lite each
+# allow about 15 requests/minute and 500 requests/day; gemini-3.6-flash about 20/day.
+# Override in .env, e.g. GEMINI_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite
+DEFAULT_GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash"]
+
+REQUEST_TIMEOUT_SECONDS = 20  # strict HTTP timeout per request
+MAX_OUTPUT_TOKENS = 1024  # output cap; includes the model's short reasoning/"thinking" tokens
 
 # HTTP status codes that mean "this model is busy or unavailable, try the next one"
 FALLBACK_STATUS_CODES = {404, 429, 500, 502, 503, 504}
@@ -36,21 +40,51 @@ SYSTEM_INSTRUCTION = (
 )
 
 
-def get_model_list():
-    """Return the ordered list of models to try (from .env or the defaults)."""
-    env_value = os.getenv("GEMINI_MODELS", "").strip()
+def _read_key(name):
+    """Return an API key from the environment, ignoring the .env.example placeholder."""
+    value = (os.getenv(name) or "").strip()
+    if not value or value.startswith("your_"):
+        return None
+    return value
+
+
+def _model_list(env_name, defaults):
+    """Return the ordered model list for one provider (from .env or the defaults)."""
+    env_value = (os.getenv(env_name) or "").strip()
     if env_value:
         return [name.strip() for name in env_value.split(",") if name.strip()]
-    return list(DEFAULT_MODELS)
+    return list(defaults)
 
 
-def get_client(api_key):
-    """Create a Gemini client with a strict timeout and no silent retries."""
+def get_model_plan():
+    """
+    Return the ordered list of (provider, model) pairs to try:
+    Groq models first (if GROQ_API_KEY is set), then Gemini models (if GEMINI_API_KEY is set).
+    """
+    plan = []
+    if _read_key("GROQ_API_KEY"):
+        plan += [("groq", m) for m in _model_list("GROQ_MODELS", DEFAULT_GROQ_MODELS)]
+    if _read_key("GEMINI_API_KEY"):
+        plan += [("gemini", m) for m in _model_list("GEMINI_MODELS", DEFAULT_GEMINI_MODELS)]
+    return plan
+
+
+def get_groq_client():
+    """Groq client with a strict timeout and no silent retries."""
+    return groq.Groq(
+        api_key=_read_key("GROQ_API_KEY"),
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        max_retries=0,
+    )
+
+
+def get_gemini_client():
+    """Gemini client with a strict timeout and no silent retries."""
     return genai.Client(
-        api_key=api_key,
+        api_key=_read_key("GEMINI_API_KEY"),
         http_options=types.HttpOptions(
-            timeout=REQUEST_TIMEOUT_MS,
-            retry_options=types.HttpRetryOptions(attempts=RETRY_ATTEMPTS),
+            timeout=REQUEST_TIMEOUT_SECONDS * 1000,  # milliseconds
+            retry_options=types.HttpRetryOptions(attempts=1),
         ),
     )
 
@@ -87,8 +121,30 @@ def build_prompt(question, schema, error_context=None):
     )
 
 
-def _call_model(client, model, prompt, minimal_thinking=True):
-    """Send one request to one model and return the cleaned SQL text."""
+def _call_groq(client, model, prompt):
+    """Send one request to a Groq model and return the cleaned SQL text."""
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": SYSTEM_INSTRUCTION},
+            {"role": "user", "content": prompt},
+        ],
+        temperature=0.0,
+        max_completion_tokens=MAX_OUTPUT_TOKENS,
+        reasoning_effort="low",  # short reasoning keeps answers fast and inside the cap
+        include_reasoning=False,  # we only need the final SQL, not the reasoning text
+    )
+    choice = response.choices[0]
+    if choice.finish_reason == "length":
+        raise RuntimeError(f"{model} hit the {MAX_OUTPUT_TOKENS}-token output cap.")
+    sql = clean_sql_output(choice.message.content)
+    if not sql:
+        raise RuntimeError(f"{model} returned an empty response.")
+    return sql
+
+
+def _call_gemini(client, model, prompt, minimal_thinking=True):
+    """Send one request to a Gemini model and return the cleaned SQL text."""
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM_INSTRUCTION,
         temperature=0.0,
@@ -98,7 +154,13 @@ def _call_model(client, model, prompt, minimal_thinking=True):
         # Keep "thinking" as short as possible so the output cap is spent on the SQL itself
         config.thinking_config = types.ThinkingConfig(thinking_level="minimal")
 
-    response = client.models.generate_content(model=model, contents=prompt, config=config)
+    try:
+        response = client.models.generate_content(model=model, contents=prompt, config=config)
+    except genai_errors.ClientError as exc:
+        # Some models reject the "minimal" thinking level: retry once without it
+        if minimal_thinking and exc.code == 400 and "thinking" in str(exc).lower():
+            return _call_gemini(client, model, prompt, minimal_thinking=False)
+        raise
 
     finish_reason = None
     if response.candidates:
@@ -112,41 +174,57 @@ def _call_model(client, model, prompt, minimal_thinking=True):
     return sql
 
 
+def _status_code(exc):
+    """HTTP status code of a Groq or Gemini API error, or None for timeouts and network errors."""
+    if isinstance(exc, groq.APIStatusError):
+        return exc.status_code
+    if isinstance(exc, genai_errors.APIError):
+        return exc.code
+    return None
+
+
 def generate_sql_with_model(question, schema, error_context=None):
     """
-    Generate (or fix) a SQLite query, falling back across free-tier models.
+    Generate (or fix) a SQLite query. Tries Groq models first, then Gemini models.
 
-    Returns a tuple (sql_text, model_name_used).
+    Moves to the next model on rate limits (429), missing models (404), server errors (5xx),
+    timeouts, network errors, and empty or truncated output. A rejected API key (401/403/400)
+    skips the rest of that provider's models.
+
+    Returns a tuple (sql_text, model_label), e.g. ("SELECT ...", "openai/gpt-oss-120b (Groq)").
     """
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key or api_key == "your_api_key_here":
-        raise ValueError("Missing GEMINI_API_KEY. Please set it in your .env file.")
+    plan = get_model_plan()
+    if not plan:
+        raise ValueError(
+            "Missing API key. Set GROQ_API_KEY (main) and/or GEMINI_API_KEY (backup) in your .env file."
+        )
 
-    client = get_client(api_key)
     prompt = build_prompt(question, schema, error_context)
-
+    clients = {}
+    skipped_providers = set()
     failures = []
-    for model in get_model_list():
-        try:
-            try:
-                return _call_model(client, model, prompt), model
-            except errors.ClientError as exc:
-                # Some models reject the "minimal" thinking level: retry once without it
-                if exc.code == 400 and "thinking" in str(exc).lower():
-                    return _call_model(client, model, prompt, minimal_thinking=False), model
-                raise
-        except errors.APIError as exc:
-            # Rate limit, model missing or server error: move on to the next free model
-            if exc.code in FALLBACK_STATUS_CODES:
-                failures.append(f"{model}: HTTP {exc.code}")
-                continue
-            # Bad API key or bad request: another model will not fix this, so stop now
-            raise
-        except Exception as exc:  # timeouts, network errors, empty or truncated output
-            failures.append(f"{model}: {type(exc).__name__}: {exc}")
-            continue
 
-    raise RuntimeError("All Gemini models failed. " + " | ".join(failures))
+    for provider, model in plan:
+        if provider in skipped_providers:
+            continue
+        try:
+            if provider == "groq":
+                client = clients.setdefault("groq", get_groq_client())
+                return _call_groq(client, model, prompt), f"{model} (Groq)"
+            client = clients.setdefault("gemini", get_gemini_client())
+            return _call_gemini(client, model, prompt), f"{model} (Gemini)"
+        except Exception as exc:
+            code = _status_code(exc)
+            if code is not None and code not in FALLBACK_STATUS_CODES:
+                # Bad key or bad request: other models from this provider will fail the same way
+                skipped_providers.add(provider)
+                failures.append(f"{provider} {model}: HTTP {code} ({str(exc)[:120]})")
+            elif code is not None:
+                failures.append(f"{provider} {model}: HTTP {code}")
+            else:
+                failures.append(f"{provider} {model}: {type(exc).__name__}: {str(exc)[:120]}")
+
+    raise RuntimeError("All models failed. " + " | ".join(failures))
 
 
 def generate_sql(question, schema, error_context=None):
