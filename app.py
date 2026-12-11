@@ -12,12 +12,22 @@ from db_utils import (
     run_readonly_query,
     save_table_data,
 )
-from llm_utils import generate_sql
+from llm_utils import generate_sql_with_model
 
 SAMPLE_DB_PATH = "sample_sales.db"
 TEMP_UPLOAD_DB_PATH = os.path.join(tempfile.gettempdir(), "text_to_sql_uploaded.db")
 
 EXAMPLE_PROMPT = "Show total revenue by product category"
+CACHE_TTL_SECONDS = 3600  # repeated questions are answered from cache for 1 hour
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def cached_generate_sql(question, schema, error_context=None):
+    """
+    Cache Gemini answers per (question, schema, error) so a repeated question
+    costs no API call. Failed calls raise errors and are not cached.
+    """
+    return generate_sql_with_model(question, schema, error_context)
 
 
 def set_example_question(prompt_text):
@@ -53,14 +63,16 @@ def execute_question(question, db_path, schema):
     """Run the full Text-to-SQL flow: generate -> validate -> execute (with 1 retry)."""
     start_time = time.perf_counter()
 
-    # Step 1: Generate SQL using Gemini
+    # Step 1: Generate SQL using Gemini (served from cache for repeated questions)
     try:
-        sql_query = generate_sql(question, schema)
+        with st.spinner("Generating SQL with Gemini..."):
+            sql_query, model_used = cached_generate_sql(question, schema)
     except Exception as exc:
         st.error(f"Error generating SQL: {exc}")
         return
 
     st.subheader("Generated SQL")
+    st.caption(f"Model: {model_used}")
     st.code(sql_query, language="sql")
 
     # Step 2: Validate SQL safety before touching the database
@@ -75,8 +87,11 @@ def execute_question(question, db_path, schema):
     except Exception as first_error:
         st.warning(f"SQLite error on first attempt ({first_error}). Retrying once...")
         try:
-            sql_query = generate_sql(question, schema, error_context=str(first_error))
+            sql_query, model_used = cached_generate_sql(
+                question, schema, error_context=str(first_error)
+            )
             st.subheader("Retried SQL")
+            st.caption(f"Model: {model_used}")
             st.code(sql_query, language="sql")
 
             safe, reason = is_safe_sql(sql_query)
@@ -189,6 +204,8 @@ def main():
 
         if st.button("Save Changes", type="primary"):
             save_table_data(active_db_path, selected_table, edited_df)
+            # Data changed, so cached answers built on the old data are no longer valid
+            cached_generate_sql.clear()
             st.success(f"Saved {len(edited_df)} rows to `{selected_table}`.")
 
 

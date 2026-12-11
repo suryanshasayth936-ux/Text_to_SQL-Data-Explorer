@@ -1,4 +1,50 @@
+import random
 import sqlite3
+from datetime import date, timedelta
+
+NUM_SALES = 400
+RANDOM_SEED = 42  # fixed seed so every run creates exactly the same data
+REGIONS = ["North", "South", "East", "West"]
+START_DATE = date(2025, 1, 1)
+END_DATE = date(2025, 12, 31)
+
+# 15 products across 3 categories: (product_id, product_name, category, unit_price)
+PRODUCTS = [
+    (1, "Laptop Pro 14", "Electronics", 1200.00),
+    (2, "Wireless Mouse", "Electronics", 25.00),
+    (3, "Mechanical Keyboard", "Electronics", 85.00),
+    (4, "27-inch Monitor", "Electronics", 320.00),
+    (5, "USB-C Hub", "Accessories", 45.00),
+    (6, "Laptop Stand", "Accessories", 35.00),
+    (7, "Noise-Canceling Headphones", "Electronics", 190.00),
+    (8, "Ergonomic Chair", "Furniture", 280.00),
+    (9, "Standing Desk", "Furniture", 450.00),
+    (10, "Desk Lamp", "Furniture", 40.00),
+    (11, "Webcam HD", "Electronics", 70.00),
+    (12, "Laptop Sleeve", "Accessories", 20.00),
+    (13, "Bookshelf", "Furniture", 150.00),
+    (14, "Portable SSD 1TB", "Electronics", 110.00),
+    (15, "Cable Organizer", "Accessories", 15.00),
+]
+
+
+def generate_sales(num_rows=NUM_SALES, seed=RANDOM_SEED):
+    """Create realistic random sales rows: cheap items sell in bigger quantities."""
+    rng = random.Random(seed)
+    total_days = (END_DATE - START_DATE).days
+    sales = []
+    for sale_id in range(1, num_rows + 1):
+        product_id, _name, _category, unit_price = rng.choice(PRODUCTS)
+        if unit_price >= 300:
+            quantity = rng.randint(1, 4)
+        elif unit_price >= 100:
+            quantity = rng.randint(1, 8)
+        else:
+            quantity = rng.randint(2, 20)
+        region = rng.choice(REGIONS)
+        sale_date = START_DATE + timedelta(days=rng.randint(0, total_days))
+        sales.append((sale_id, product_id, region, quantity, sale_date.isoformat()))
+    return sales
 
 
 def create_database(db_path="sample_sales.db"):
@@ -37,63 +83,12 @@ def create_database(db_path="sample_sales.db"):
         """
     )
 
-    # Insert 10 sample products across 3 categories
-    products_data = [
-        (1, "Laptop Pro 14", "Electronics", 1200.00),
-        (2, "Wireless Mouse", "Electronics", 25.00),
-        (3, "Mechanical Keyboard", "Electronics", 85.00),
-        (4, "27-inch Monitor", "Electronics", 320.00),
-        (5, "USB-C Hub", "Accessories", 45.00),
-        (6, "Laptop Stand", "Accessories", 35.00),
-        (7, "Noise-Canceling Headphones", "Electronics", 190.00),
-        (8, "Ergonomic Chair", "Furniture", 280.00),
-        (9, "Standing Desk", "Furniture", 450.00),
-        (10, "Desk Lamp", "Furniture", 40.00),
-    ]
     cursor.executemany(
         "INSERT INTO products (product_id, product_name, category, unit_price) VALUES (?, ?, ?, ?)",
-        products_data,
+        PRODUCTS,
     )
 
-    # Insert 36 sample sales rows across 4 regions and multiple months
-    sales_data = [
-        (1, 1, "North", 3, "2025-01-05"),
-        (2, 2, "North", 12, "2025-01-08"),
-        (3, 8, "South", 4, "2025-01-12"),
-        (4, 3, "East", 7, "2025-01-15"),
-        (5, 5, "West", 10, "2025-01-19"),
-        (6, 4, "North", 5, "2025-01-23"),
-        (7, 9, "South", 2, "2025-01-27"),
-        (8, 7, "East", 6, "2025-02-02"),
-        (9, 6, "West", 8, "2025-02-06"),
-        (10, 1, "South", 2, "2025-02-10"),
-        (11, 10, "North", 9, "2025-02-14"),
-        (12, 2, "East", 15, "2025-02-18"),
-        (13, 3, "West", 5, "2025-02-22"),
-        (14, 4, "South", 3, "2025-02-25"),
-        (15, 8, "North", 6, "2025-03-01"),
-        (16, 1, "East", 4, "2025-03-04"),
-        (17, 7, "West", 5, "2025-03-09"),
-        (18, 5, "South", 14, "2025-03-13"),
-        (19, 9, "North", 3, "2025-03-17"),
-        (20, 6, "East", 11, "2025-03-21"),
-        (21, 10, "West", 7, "2025-03-25"),
-        (22, 2, "South", 20, "2025-04-02"),
-        (23, 3, "North", 9, "2025-04-06"),
-        (24, 4, "East", 4, "2025-04-11"),
-        (25, 1, "West", 5, "2025-04-15"),
-        (26, 8, "East", 3, "2025-04-19"),
-        (27, 7, "North", 8, "2025-04-23"),
-        (28, 9, "West", 2, "2025-04-28"),
-        (29, 5, "North", 12, "2025-05-03"),
-        (30, 6, "South", 10, "2025-05-08"),
-        (31, 10, "East", 6, "2025-05-12"),
-        (32, 4, "West", 6, "2025-05-16"),
-        (33, 2, "West", 18, "2025-05-20"),
-        (34, 3, "South", 8, "2025-05-24"),
-        (35, 7, "South", 4, "2025-05-28"),
-        (36, 9, "East", 3, "2025-05-30"),
-    ]
+    sales_data = generate_sales()
     cursor.executemany(
         "INSERT INTO sales (sale_id, product_id, region, quantity, sale_date) VALUES (?, ?, ?, ?, ?)",
         sales_data,
@@ -102,7 +97,7 @@ def create_database(db_path="sample_sales.db"):
     # Save changes and close connection
     conn.commit()
     conn.close()
-    print(f"Created '{db_path}' with {len(products_data)} products and {len(sales_data)} sales.")
+    print(f"Created '{db_path}' with {len(PRODUCTS)} products and {len(sales_data)} sales (Jan-Dec 2025).")
 
 
 if __name__ == "__main__":

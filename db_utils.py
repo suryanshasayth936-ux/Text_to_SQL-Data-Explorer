@@ -15,6 +15,10 @@ FORBIDDEN_KEYWORDS = [
     "ATTACH",
     "PRAGMA",
     "CREATE",
+    "DETACH",
+    "VACUUM",
+    "REINDEX",
+    "LOAD_EXTENSION",
 ]
 
 
