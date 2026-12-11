@@ -5,6 +5,29 @@ A lightweight Python + Streamlit app that turns plain-English questions into saf
 ## Presentation
 The project presentation (7 slides, team bbmc) is here: [AskSQL Mini Project presentation (PDF)](docs/AskSQL_MiniProject_bbmc.pdf).
 
+## Live example
+These screenshots are from the app running on a laptop with the Groq model, using the demo file `sample_data/demo_retail_sales_data.xlsx` (50 orders). Each answer took under 1 second.
+
+**1. Upload the demo file.** The app loads 50 rows into the table `uploaded_data` and shows its schema in the sidebar.
+
+![Demo Excel file uploaded](docs/screenshots/01-upload-demo-file.png)
+
+**2. "Show total revenue by product category"** gives `SELECT category, SUM(revenue) AS total_revenue FROM uploaded_data GROUP BY category`. Electronics leads with 31,730, and the app draws a bar chart by itself.
+
+![Revenue by category](docs/screenshots/02-revenue-by-category.png)
+
+**3. "Total revenue by region"** shows North on top with 19,555, then West (11,960), South (9,895) and East (9,705).
+
+![Revenue by region](docs/screenshots/03-revenue-by-region.png)
+
+**4. "How many orders for each payment method?"** gives Net Banking 15, Credit Card 14, UPI 11 and Debit Card 10.
+
+![Orders by payment method](docs/screenshots/04-orders-by-payment-method.png)
+
+**5. "Which order had the highest revenue?"** returns one row: ORD-1035, 10 x Laptop Pro 14 in Noida, revenue 12,000. A single row has no chart, so only the table is shown.
+
+![Highest revenue order](docs/screenshots/05-highest-revenue-order.png)
+
 ## Features
 - Ask questions in plain English about the sample retail database or your own CSV / Excel (`.xlsx`) file.
 - Privacy-first prompting: only table names, column types and 2 sample rows are sent to the model, never the full data.
@@ -34,6 +57,8 @@ Each provider shows your exact free limits in its console (Groq: Settings > Limi
 - `llm_utils.py` — Calls Groq first and Gemini as backup, with timeout, no silent retries, token cap and free-model fallback, to generate (or fix) SQLite `SELECT` queries.
 - `app.py` — Streamlit interface with Ask Questions and View & Edit Datasheet tabs, SQL preview, model name, latency, results table and auto bar chart.
 - `eval_queries.py` — Evaluation script: 40 accuracy questions, 14 attack prompts, offline security tests and average latency.
+- `sample_data/demo_retail_sales_data.xlsx` — Demo Excel file for the upload feature.
+- `docs/` — Project presentation PDF and the app screenshots used in this README.
 
 ## Quick Start
 
@@ -62,7 +87,7 @@ Each provider shows your exact free limits in its console (Groq: Settings > Limi
 python eval_queries.py --offline   # security tests only, no API key needed
 python eval_queries.py             # full run (about 55 model calls, about 6 minutes)
 ```
-Results are printed and saved to `eval_results.md` (summary tables) and `eval_results.csv` (every question with its SQL).
+Results are printed and saved to `eval_results.md` (summary tables) and `eval_results.csv` (every question with its SQL). The full run needs at least one API key in `.env`.
 
 ## Example questions
 - Show total revenue by product category
