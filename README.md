@@ -54,6 +54,9 @@ Each provider shows your exact free limits in its console (Groq: Settings > Limi
    streamlit run app.py
    ```
 
+## Try the upload feature
+`sample_data/demo_retail_sales_data.xlsx` is a ready-made demo file (50 orders, 11 columns: order date, region, city, category, product, customer segment, quantity, unit price, revenue and payment method). In the app, choose **Upload CSV / Excel File** in the sidebar, upload this file, and ask questions such as "Which region earned the most revenue?".
+
 ## Testing
 ```bash
 python eval_queries.py --offline   # security tests only, no API key needed
