@@ -3,7 +3,7 @@
 A lightweight Python + Streamlit app that turns plain-English questions into safe, read-only SQLite queries using Groq (`openai/gpt-oss-120b`, free plan) with Google Gemini (`gemini-3.5-flash-lite`, free tier) as a backup, and automatically visualizes results with Plotly.
 
 ## Presentation
-The project presentation (7 slides, team bbmc) is here: [AskSQL Mini Project presentation (PDF)](docs/AskSQL_MiniProject_bbmc.pdf).
+The project presentation (7 slides, team askq) is here: [AskSQL Mini Project presentation (PDF)](docs/AskSQL_MiniProject_askq.pdf).
 
 ## Live example
 These screenshots are from the app running on a laptop with the Groq model, using the demo file `sample_data/demo_retail_sales_data.xlsx` (50 orders). Each answer took under 1 second.
